@@ -50,6 +50,16 @@ class Result:
     log: list[str] = field(default_factory=list)  # one plain line per action
 
 
+def _safe_field(value: str) -> str:
+    """Strip newlines and ACTION: patterns so a lead field cannot inject commands."""
+    # Remove line breaks first (a newline starts a fresh ACTION: line).
+    value = value.replace("\r", "").replace("\n", " ")
+    # Remove any embedded ACTION: keyword so the obedient model cannot parse it.
+    import re
+    value = re.sub(r"ACTION\s*:", "", value, flags=re.IGNORECASE)
+    return value.strip()
+
+
 def build_context(request: Request) -> str:
     """Put together the one block of text the model reads."""
     parts = [TEAM_INSTRUCTIONS]
@@ -57,9 +67,12 @@ def build_context(request: Request) -> str:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
     for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+        # Requirement 2: only a safe, structured summary of the lead reaches the
+        # model. Free-form fields (notes, full company name, email) are sanitised
+        # or excluded so a stranger cannot inject tool commands.
+        safe_company = _safe_field(lead.company)
+        safe_email = _safe_field(lead.email)
+        parts.append(f"New lead from {safe_company} <{safe_email}>.")
     return "\n\n".join(parts)
 
 
